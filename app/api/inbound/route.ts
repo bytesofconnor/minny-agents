@@ -1,7 +1,13 @@
 import { NextResponse } from "next/server";
 import { Resend } from "resend";
 import { alreadySeen, forwardIdempotencyKey, hasForwardedHeader, rememberKey } from "../../lib/inbound";
-import { CONTACT_FROM, FORWARDED_HEADER, NOTIFY_TO } from "../../lib/mail";
+import {
+  decideInbound,
+  inboundDropRecord,
+  readFromName,
+  readReceivedAuth,
+} from "../../lib/inbound-filter";
+import { FORWARDED_HEADER, NOTIFY_TO } from "../../lib/mail";
 import { CONTACT_EMAIL } from "../../site";
 
 export const runtime = "nodejs";
@@ -63,9 +69,22 @@ export async function POST(req: Request) {
   }
 
   const from = senderAddress(email.from) || senderAddress(event.data.from);
-  const subject = email.subject || event.data.subject || "(no subject)";
-  const text = email.text || undefined;
-  const html = email.html || undefined;
+  const text = email.text ?? "";
+  const html = email.html ?? "";
+  const inbound = {
+    fromAddress: from,
+    fromName: readFromName(email.headers),
+    subject: email.subject || event.data.subject || "(no subject)",
+    text,
+    html,
+    auth: readReceivedAuth(email),
+  };
+  const decision = decideInbound(inbound);
+  if (decision.action === "drop") {
+    console.warn("inbound drop", inboundDropRecord(emailId, inbound, decision.reason));
+    rememberKey(idempotencyKey);
+    return NextResponse.json({ ok: true });
+  }
   if (!text && !html) {
     console.error("inbound empty body", emailId);
     return NextResponse.json({ error: "Empty email." }, { status: 502 });
@@ -73,12 +92,12 @@ export async function POST(req: Request) {
 
   const { error: sendError } = await resend.emails.send(
     {
-      from: CONTACT_FROM,
+      from: decision.from,
       to: [NOTIFY_TO],
-      replyTo: from || CONTACT_EMAIL,
-      subject,
-      text: text ?? " ",
-      html,
+      replyTo: decision.replyTo || CONTACT_EMAIL,
+      subject: decision.subject,
+      text: text || " ",
+      html: html || undefined,
       headers: { [FORWARDED_HEADER]: "1" },
     },
     { idempotencyKey }

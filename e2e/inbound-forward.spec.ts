@@ -4,6 +4,7 @@ import {
   inboundDropRecord,
   readAuth,
   readFromName,
+  readReceivedAuth,
   type InboundMail,
 } from "../app/lib/inbound-filter";
 import { CONTACT_FROM } from "../app/lib/mail";
@@ -159,6 +160,12 @@ test("auth parsing keeps only spf, dkim, and dmarc", () => {
   });
   expect(readAuth({ spam: "reject", spf: "fail" })).toBeNull();
   expect(readAuth(null)).toBeNull();
+  expect(
+    readReceivedAuth({
+      authentication: { spf: "fail", dkim: "fail", dmarc: "fail" },
+    }),
+  ).toEqual({ spf: "fail", dkim: "fail", dmarc: "fail" });
+  expect(readReceivedAuth({})).toBeNull();
 });
 
 test("a drop record keeps an id and omits the body", () => {
